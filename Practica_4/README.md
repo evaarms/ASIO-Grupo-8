@@ -61,11 +61,15 @@ Los generadores de carga y los scripts `status_*.sh` los proporciona el profesor
 Practica_4/
 ├── README.md
 ├── Documentacion/                            # Rama I004_Documentacion_ERJ
+│   └── 88020_P4_Memoria_AGJCER.pdf            # Memoria
 ├── Presentacion/                             # Rama I004_Documentacion_ERJ
+│   └── 88020_P4_Presentacion_AGJCER.pdf       # Diapositivas
 ├── Anexos/                                   # Rama I004_Documentacion_ERJ
+│   ├── 88020_P4_Enunciado_AGJCER.pdf          # Enunciado del profesor (documento de referencia)
+│   └── 88020_P4_Guion_AGJCER.pdf              # Guion de la presentación
 └── Codigo/                                   # Rama I004_Codigo_ERJ
-    ├── 88020_P4_Script_AGJCER.sh
-    └── 88020_P4_Comandos_AGJCER.txt
+    ├── 88020_P4_Script_AGJCER.sh              # Script de la práctica
+    └── 88020_P4_Comandos_AGJCER.txt           # Comandos utilizados
 ```
 
 ---
