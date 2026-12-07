@@ -1,0 +1,141 @@
+ASSIO (88020) - Practica 4: Monitorizacion del sistema, tareas programadas y mantenimiento
+Eva Maria Ramos Juarez - Grupo 8. Servidor server-asio-01 (Ubuntu Server 26.04.1 LTS, VirtualBox, NAT 2222 -> 22).
+Cuentas: eva (A, CPU/RAM), alberto (B, red), javier (C, disco/E-S), director (administracion, unica con sudo).
+[usuario] indica quien ejecuta cada orden; [mac] es el Mac anfitrion. No se incluyen contrasenas ni claves privadas.
+Script del grupo: 88020_P4_Script_AGJCER.sh  (uso: bash 88020_P4_Script_AGJCER.sh [preparar|1|2|2a|2b|2c|3|4|5|limpiar|todo])
+
+
+# 0. Arranque de la VM, acceso por clave y copia de los scripts del profesor
+[mac] VBoxManage list runningvms
+[mac] VBoxManage startvm "Ubuntu-Server-ASSIO" --type headless
+[mac] ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_assio -N ""
+[mac] ssh-copy-id -i ~/.ssh/id_ed25519_assio.pub -p 2222 director@localhost      (y lo mismo con eva, alberto y javier)
+[mac] ssh -i ~/.ssh/id_ed25519_assio -p 2222 director@localhost 'mkdir -p p4_scripts'
+[mac] scp -i ~/.ssh/id_ed25519_assio -P 2222 scripts_profesor/*.sh director@localhost:p4_scripts/
+[mac] scp -i ~/.ssh/id_ed25519_assio -P 2222 88020_P4_Script_AGJCER.sh director@localhost:~/
+[mac] shasum -a 256 scripts_profesor/*.sh 88020_P4_Script_AGJCER.sh
+[director] sha256sum ~/p4_scripts/*.sh ~/88020_P4_Script_AGJCER.sh
+
+# Diagnostico del reloj de la VM (antes de corregirlo; sin sudo)
+[director] timedatectl; chronyc tracking; chronyc sources
+[director] ping -D -n -c 35 -i 1 -W 2 -w 35 -- 10.0.2.2; echo rc=$?        (33 paquetes y rc=1 con el reloj acelerado)
+[director] python3 -c "import time; a=(time.clock_gettime(time.CLOCK_MONOTONIC),time.clock_gettime(time.CLOCK_MONOTONIC_RAW)); time.sleep(20); b=(time.clock_gettime(time.CLOCK_MONOTONIC),time.clock_gettime(time.CLOCK_MONOTONIC_RAW)); print((b[0]-a[0])/(b[1]-a[1]))"
+# Analisis del pico de latencia (300 pings cada 0,2 s)
+[director] ping -D -n -i 0.2 -c 300 -W 2 10.0.2.2        (Mac en reposo y Mac con carga)
+[director] ping -D -n -i 0.2 -c 300 -W 2 127.0.0.1       (bucle local de la VM, sin pasar por el NAT)
+
+# Correccion del reloj de la VM (una sola vez, con sudo)
+[director] printf 'makestep 1 -1\n' | sudo tee /etc/chrony/conf.d/p4-makestep.conf
+[director] printf 'pool ntp.ubuntu.com iburst maxsources 4\nserver 185.125.190.57 iburst\n' | sudo tee /etc/chrony/sources.d/p4-ntp-clasico.sources
+[director] sudo systemctl stop chrony
+[director] sudo date -s "@<hora del Mac en segundos, date +%s>"
+[director] sudo systemctl start chrony; sudo chronyc makestep
+[director] timedatectl; chronyc tracking; chronyc sources
+# Pendiente para sincronizar de forma continua (fuentes sin NTS):
+#   echo 'authselectmode ignore' | sudo tee /etc/chrony/conf.d/p4-authselect.conf; sudo systemctl restart chrony
+
+# Identificacion del servidor
+[director] hostnamectl; nproc; lsblk; timedatectl
+[director] ip route get 10.0.2.2
+
+# Preparacion (funcion "preparar" del script; solo instala lo que falte)
+[director] sudo install -d -o root -g root -m 755 /opt/aurora6 /opt/aurora6/tools
+[director] sudo install -d -o root -g root -m 750 /var/log/aurora6
+[director] sudo install -o root -g root -m 755 ~/p4_scripts/generar_carga_cpu.sh /opt/aurora6/tools/
+[director] sudo install -o root -g root -m 755 ~/p4_scripts/generar_trafico_red.sh /opt/aurora6/tools/
+[director] sudo install -o root -g root -m 755 ~/p4_scripts/generar_carga_disco.sh /opt/aurora6/tools/
+[director] sudo install -o root -g root -m 755 ~/p4_scripts/status_cpu.sh /opt/aurora6/tools/
+[director] sudo install -o root -g root -m 755 ~/p4_scripts/status_red.sh /opt/aurora6/tools/
+[director] sudo install -o root -g root -m 755 ~/p4_scripts/status_disco.sh /opt/aurora6/tools/
+[director] sudo ls -l /opt/aurora6/tools; sudo ls -ld /var/log/aurora6
+[director] sha256sum /opt/aurora6/tools/generar_*.sh /opt/aurora6/tools/status_*.sh
+
+# Fase 1 (02/12/2026): script completo desde director, sin pausas, guardando la salida
+[director] yes "" | TERM=xterm bash ~/88020_P4_Script_AGJCER.sh todo | tee ~/p4_evid/salida_todo.log
+[director] TERM=xterm bash ~/88020_P4_Script_AGJCER.sh limpiar | tee ~/p4_evid/salida_limpiar.log
+[mac] scp -i ~/.ssh/id_ed25519_assio -P 2222 'director@localhost:p4_evid/*' evidencias/
+
+
+# 1. Estado inicial del sistema (linea base)
+[mac] ssh -i ~/.ssh/id_ed25519_assio -p 2222 eva@localhost   (fase 2: una sesion por cuenta: eva, alberto, javier y director)
+[eva|alberto|javier] date -Is; whoami; hostname; printf 'SSH_CONNECTION=%s\n' "$SSH_CONNECTION"
+[eva|alberto|javier] top -b -n1 | head -10
+[eva|alberto|javier] free -h
+[eva|alberto|javier] df -h
+[eva|alberto|javier] ip a
+[eva|alberto|javier] uptime
+[director] sudo top -b -n2 -d2 | awk '/^top - /{n++} n==2' | head -12     (segunda muestra de top)
+
+
+# 2A. Miembro A (eva): carga de CPU/RAM. Observa alberto.
+[eva] top -b -n1 | head -10; ps -eo pid,user,comm,pcpu,rss --sort=-pcpu | head -8; free -h; uptime     (antes)
+[eva] /opt/aurora6/tools/generar_carga_cpu.sh 35 1 64 &       (35 s, 1 trabajador, 64 MiB)
+[eva] top -b -n1 | head -10; ps aux --sort=-%cpu | head; free -h; uptime                                (durante)
+[alberto] top -b -n1 | head -10; ps -eo pid,user,comm,pcpu,rss --sort=-pcpu | head -8; free -h; uptime (validacion)
+[eva] top -b -n1 | head -10; ps -eo pid,user,comm,pcpu,rss --sort=-pcpu | head -8; free -h; uptime     (despues)
+# Fase 1 (script): sudo -u eva /opt/aurora6/tools/generar_carga_cpu.sh 40 1 64
+
+
+# 2B. Miembro B (alberto): actividad y latencia de red (destino 10.0.2.2). Observa javier.
+[alberto] ping -c 10 -W 2 10.0.2.2; ip -s link show enp0s8; ss -tuna | head -18                         (antes)
+[alberto] /opt/aurora6/tools/generar_trafico_red.sh 10.0.2.2 35 1 &       (35 s, 1 paquete/s)
+[alberto] ping -c 10 -W 2 10.0.2.2; ip -s link show enp0s8; ss -tuna | head -18                         (durante)
+[javier]  ping -c 10 -W 2 10.0.2.2; ip -s link show enp0s8; ss -tuna | head -18                         (validacion)
+[alberto] ping -c 10 -W 2 10.0.2.2; ip -s link show enp0s8; ss -tuna | head -18                         (despues)
+# Fase 1 (script): sudo -u alberto /opt/aurora6/tools/generar_trafico_red.sh 10.0.2.2 40 1
+# Verificacion tras corregir el reloj (mismo plazo que el generador):
+[director] timeout --signal=TERM --kill-after=2s 40s ping -n -q -c 35 -i 1 -W 2 -w 35 -- 10.0.2.2; echo "Codigo de salida: $?"
+
+
+# 2C. Miembro C (javier): carga de disco/E-S. Observa eva.
+# Fase 1 (script, en /tmp, que resulto ser tmpfs):
+[director] sudo findmnt -T /tmp -o TARGET,SOURCE,FSTYPE
+[director] sudo -u javier /opt/aurora6/tools/generar_carga_disco.sh 128 40
+[director] sudo df -h; sudo du -sh /tmp/aurora6-* 2>/dev/null; sudo ls -lh /tmp/aurora6-disco-*/
+# Fase 2 (en /home, ext4):
+[javier] findmnt -T "$HOME"; df -h /home; df -B1 /home; top -b -n1 | head -10                            (antes)
+[javier] work=$(mktemp -d "$HOME/pec4-disco.XXXXXXXX")
+[javier] /opt/aurora6/tools/generar_carga_disco.sh 128 35 "$work" &
+[javier] df -h /home; df -B1 /home; du -sh "$work"/aurora6-disco-*; top -b -n1 | head -10               (durante)
+[eva]    df -h /home; df -B1 /home; top -b -n1 | head -10; ps -u javier -o pid,comm,args | head -12      (validacion)
+[javier] df -B1 /home; du -sh "$work"/aurora6-disco-*; find "$work" -maxdepth 2 -type f -printf '%p %s bytes\n'   (despues)
+[javier] rm -f -- "$work"/aurora6-disco-*/datos.bin "$work"/aurora6-disco-*/LEEME.txt && rmdir -- "$work"/aurora6-disco-* "$work"
+[javier] df -B1 /home                                                                                    (tras limpiar)
+
+
+# 3. Supervision de logs (director no esta en adm ni systemd-journal: se usa sudo)
+[director] sudo journalctl --since "15 minutes ago" --no-pager
+[director] sudo journalctl -p warning -b --no-pager
+[director] sudo journalctl -u ssh --since "15 minutes ago" --no-pager
+[director] sudo journalctl -t aurora6-p4 -o short-iso --since today --no-pager      (eventos de los generadores)
+
+
+# 4. Automatizacion con cron (una linea cada vez, durante 190 s, y se retira)
+[director] sudo /opt/aurora6/tools/status_cpu.sh; sudo tail -4 /var/log/aurora6/status_cpu.log       (prueba manual)
+[director] sudo /opt/aurora6/tools/status_red.sh; sudo tail -6 /var/log/aurora6/status_red.log
+[director] sudo /opt/aurora6/tools/status_disco.sh; sudo tail -6 /var/log/aurora6/status_disco.log
+# Contenido de /etc/cron.d/aurora6-p4 (activo de uno en uno):
+#   SHELL=/bin/bash
+#   PATH=/usr/sbin:/usr/bin:/sbin:/bin
+#   MAILTO=""
+#   * * * * * root /opt/aurora6/tools/status_cpu.sh >> /var/log/aurora6/cron_cpu.error.log 2>&1
+#   * * * * * root /opt/aurora6/tools/status_red.sh >> /var/log/aurora6/cron_red.error.log 2>&1
+#   * * * * * root /opt/aurora6/tools/status_disco.sh >> /var/log/aurora6/cron_disco.error.log 2>&1
+[director] sudo chown root:root /etc/cron.d/aurora6-p4; sudo chmod 644 /etc/cron.d/aurora6-p4
+[director] sudo stat -c '%U:%G %a %n' /etc/cron.d/aurora6-p4; sudo cat /etc/cron.d/aurora6-p4; systemctl is-active cron
+[director] sudo grep -c '^===' /var/log/aurora6/status_cpu.log; sudo grep '^===' /var/log/aurora6/status_cpu.log | tail -5
+[director] sudo journalctl -u cron --since "5 minutes ago" --no-pager | tail -5
+[director] sudo ls -l /var/log/aurora6; sudo cat /var/log/aurora6/cron_cpu.error.log
+[director] sudo rm -f /etc/cron.d/aurora6-p4; ls /etc/cron.d                                           (retirar la tarea)
+
+
+# 5. Mantenimiento y liberacion de espacio
+[director] sudo du -sh /var/log; sudo du -sh /var/cache/apt/archives; sudo journalctl --disk-usage; df -h /   (antes)
+[director] sudo apt autoremove        (en el script con -y, tras revisar lo que propone)
+[director] sudo apt clean
+[director] sudo du -sh /var/log; sudo du -sh /var/cache/apt/archives; sudo journalctl --disk-usage; df -h /   (despues)
+
+
+# Limpieza final (opcion limpiar del script; los logs se conservan como evidencia)
+[director] sudo rm -f /etc/cron.d/aurora6-p4
+[director] for d in /tmp/aurora6-disco-*; do [ -d "$d" ] && sudo rm -f -- "$d/datos.bin" "$d/LEEME.txt" && sudo rmdir -- "$d"; done
