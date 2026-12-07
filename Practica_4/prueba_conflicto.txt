@@ -1,3 +1,4 @@
 Práctica 4 · Prueba de resolución de conflictos
 Servidor: server-asio-01
+Recurso de prueba: memoria
 Recurso de prueba: red
