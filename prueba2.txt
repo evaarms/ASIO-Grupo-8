@@ -1,3 +1,4 @@
 Prueba de resolución de conflictos entre P2 y P3
 Práctica: P2 · Sistema de archivos, comandos, usuarios y permisos
+Práctica: P3 · Acceso remoto SSH y administración de servicios con systemd
 Servidor: server-asio-01
